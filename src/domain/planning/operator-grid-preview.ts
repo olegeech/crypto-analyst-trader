@@ -7,6 +7,7 @@ import {
 } from "../shared/decimal.js";
 import { domainError } from "../shared/errors.js";
 import { fail, ok, type Result } from "../shared/result.js";
+import { isRecord } from "../shared/validation.js";
 import { planningConstant } from "./planning-validation.js";
 
 /**
@@ -117,10 +118,6 @@ function invalidInput(field: string, message: string): Result<never> {
   return fail(domainError("INVALID_VALUE", message, { field }));
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function positive(value: unknown, field: string): Result<DecimalValue> {
   const parsed = DecimalValue.fromString(value);
   if (!parsed.ok || !parsed.value.isPositive())
@@ -134,7 +131,7 @@ function list(value: unknown, field: string): Result<readonly unknown[]> {
   return ok(value);
 }
 
-/** Parse the operator's JSON preview request (U1). */
+/** Parse the operator's JSON preview request. */
 export function parseGridPreviewInput(raw: unknown): Result<GridPreviewInput> {
   if (!isRecord(raw)) return invalidInput("input", "input must be an object");
   if (raw.market !== "spot" && raw.market !== "linear")
@@ -396,7 +393,7 @@ function symbolResult(
   };
 }
 
-/** Calculate the read-only preview from parsed input and per-symbol evidence (U3). */
+/** Calculate the read-only preview from parsed input and per-symbol evidence. */
 export function calculateGridPreview(
   input: GridPreviewInput,
   evidence: ReadonlyMap<string, GridPreviewSymbolEvidence>,
