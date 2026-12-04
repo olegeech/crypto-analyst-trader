@@ -1,7 +1,10 @@
 import type { BybitAccountReadTransport } from "../adapters/bybit-v5/account-read-transport.js";
 import { createMacOSKeychainProvider } from "../adapters/macos-keychain.js";
 import { PUBLIC_INSTRUMENTS_INFO_PATH } from "../adapters/bybit-v5/public-market-client.js";
-import { BybitPublicTransport } from "../adapters/bybit-v5/public-transport.js";
+import {
+  BybitPublicTransport,
+  BybitPublicTransportError,
+} from "../adapters/bybit-v5/public-transport.js";
 import {
   BybitReadMappingError,
   mapInstrumentInfo,
@@ -57,6 +60,12 @@ async function readSymbolEvidence(
         ? mapSpotInstrumentConstraints(response, symbol)
         : mapInstrumentInfo(response, symbol).constraints;
   } catch (error) {
+    if (
+      error instanceof BybitPublicTransportError &&
+      error.retCode === 10001 &&
+      /symbol invalid/iu.test(error.retMsg ?? "")
+    )
+      return { unavailable: [], unsupported: ["SYMBOL_NOT_LISTED"] };
     return error instanceof BybitReadMappingError &&
       error.kind === "precondition"
       ? { unavailable: [], unsupported: ["SYMBOL_NOT_TRADABLE"] }

@@ -1806,7 +1806,7 @@ function printGridPreview(
         `  IF_TOP_${ladder.filledLevels}_OF_${symbol.ladders.length}_FILLED net base ${ladder.netBase.toString()}; ${ladder.takeProfits
           .map(
             (row) =>
-              `TP #${row.inputIndex} qty ${row.quantity.toString()} ${legStatus(row.reasons)}`,
+              `TP #${row.inputIndex} qty ${row.quantity.toString()} est fee ${row.estimatedFee.toString()} ${legStatus(row.reasons)}`,
           )
           .join(
             ", ",

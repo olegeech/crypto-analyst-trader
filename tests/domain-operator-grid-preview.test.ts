@@ -191,6 +191,33 @@ test("venue minimums make buy or full-fill take-profit legs invalid with the vio
   assert.equal(text(fullFill?.unplaceableQuantity), "0.023");
 });
 
+test("buys at the same normalized tick keep input order and a sub-tick buy is invalid without throwing", () => {
+  const preview = calculateGridPreview(
+    input("linear", {
+      buys: [
+        { price: "100.001", allocationUSDT: "8" },
+        { price: "0.005", allocationUSDT: "5" },
+        { price: "100.009", allocationUSDT: "8" },
+      ],
+    }),
+    evidence(),
+  );
+  assert.equal(preview.verdict, "INVALID");
+  assert.deepEqual(
+    preview.symbols[0]?.buys.map((row) => [
+      row.inputIndex,
+      text(row.price),
+      text(row.quantity),
+      row.reasons,
+    ]),
+    [
+      [1, "100", "0.079", []],
+      [3, "100", "0.079", []],
+      [2, "0", "0", ["PRICE_BELOW_TICK tick=0.01"]],
+    ],
+  );
+});
+
 test("missing evidence is incomplete and an unlisted symbol is invalid", () => {
   assert.equal(
     calculateGridPreview(

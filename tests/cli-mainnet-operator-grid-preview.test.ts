@@ -10,11 +10,15 @@ import { runMainnetOperatorTestCli } from "../src/cli/mainnet-operator-test.js";
 
 const NOW = Date.parse("2026-12-04T12:00:00.000Z");
 
-function response(result: Record<string, unknown>, retCode = 0): Response {
+function response(
+  result: Record<string, unknown>,
+  retCode = 0,
+  retMsg = retCode === 0 ? "OK" : "error",
+): Response {
   return new Response(
     JSON.stringify({
       retCode,
-      retMsg: retCode === 0 ? "OK" : "error",
+      retMsg,
       time: NOW,
       result,
     }),
@@ -102,6 +106,7 @@ const instruments: Record<string, Record<string, Record<string, unknown>>> = {
 function harness(
   options: {
     readonly unlisted?: string;
+    readonly invalidSymbol?: string;
     readonly failingFee?: string;
     readonly noCredentials?: boolean;
   } = {},
@@ -135,6 +140,9 @@ function harness(
           timeNano: String(BigInt(NOW) * 1_000_000n),
         });
       case "/v5/market/instruments-info": {
+        // Bybit rejects an unknown symbol filter instead of listing nothing.
+        if (symbol === options.invalidSymbol)
+          return response({}, 10001, "params error: symbol invalid");
         const record = instruments[category ?? ""]?.[symbol ?? ""];
         return response({
           category,
@@ -285,7 +293,7 @@ test("50 USDT two-symbol preview reads only the selected market and shows spot a
   assert.match(linear.text, /INDICATIVE_MARGIN_1X_USDT~24\.68 /);
   assert.match(
     linear.text,
-    /IF_TOP_1_OF_2_FILLED net base 74; TP #1 qty 37 OK/,
+    /IF_TOP_1_OF_2_FILLED net base 74; TP #1 qty 37 est fee 0\.004477 OK/,
   );
 });
 
@@ -305,10 +313,23 @@ test("preview reports missing evidence as incomplete and an unlisted symbol as i
     false,
   );
 
-  const unlisted = await run("spot", { unlisted: "DOGEUSDT" });
-  assert.equal(unlisted.code, 5);
-  assert.match(unlisted.text, /EVIDENCE=SYMBOL_NOT_LISTED\n/);
-  assert.match(unlisted.text, /VERDICT=INVALID\n/);
+  for (const options of [
+    { unlisted: "DOGEUSDT" },
+    { invalidSymbol: "DOGEUSDT" },
+  ]) {
+    const unlisted = await run("spot", options);
+    assert.equal(unlisted.code, 5);
+    assert.match(unlisted.text, /EVIDENCE=SYMBOL_NOT_LISTED\n/);
+    assert.match(unlisted.text, /VERDICT=INVALID\n/);
+    assert.equal(
+      unlisted.attempts.some(
+        (attempt) =>
+          attempt.path === "/v5/account/fee-rate" &&
+          attempt.symbol === "DOGEUSDT",
+      ),
+      false,
+    );
+  }
 });
 
 test("invalid preview input is refused before any exchange read", async () => {
