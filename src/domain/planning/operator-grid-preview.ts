@@ -215,6 +215,7 @@ function venueReasons(
   constraints: InstrumentConstraints,
   price: DecimalValue,
   quantity: DecimalValue,
+  minNotional: DecimalValue | undefined,
 ): string[] {
   const reasons: string[] = [];
   if (
@@ -235,13 +236,8 @@ function venueReasons(
     reasons.push(
       `QUANTITY_ABOVE_MAXIMUM max=${constraints.maxLimitQuantity.toString()}`,
     );
-  if (
-    constraints.minNotional &&
-    quantity.multiply(price).compare(constraints.minNotional) < 0
-  )
-    reasons.push(
-      `NOTIONAL_BELOW_MINIMUM min=${constraints.minNotional.toString()}`,
-    );
+  if (minNotional && quantity.multiply(price).compare(minNotional) < 0)
+    reasons.push(`NOTIONAL_BELOW_MINIMUM min=${minNotional.toString()}`);
   return reasons;
 }
 
@@ -274,7 +270,7 @@ function buyRow(
     feeReserve,
     committedUsdt: notional.add(feeReserve),
     reasons: price.isPositive()
-      ? venueReasons(constraints, price, quantity)
+      ? venueReasons(constraints, price, quantity, constraints.minNotional)
       : [`PRICE_BELOW_TICK tick=${constraints.priceTickSize.toString()}`],
   };
 }
@@ -285,6 +281,7 @@ function ladder(
   takeProfits: readonly GridPreviewTakeProfitInput[],
   constraints: InstrumentConstraints,
   takerFeeRate: DecimalValue,
+  minNotional: DecimalValue | undefined,
 ): GridPreviewLadder {
   let assigned = ZERO;
   let unplaceableQuantity = ZERO;
@@ -301,7 +298,7 @@ function ladder(
         ),
       );
       const notional = quantity.multiply(price);
-      const reasons = venueReasons(constraints, price, quantity);
+      const reasons = venueReasons(constraints, price, quantity, minNotional);
       assigned = assigned.add(quantity);
       if (reasons.length > 0)
         unplaceableQuantity = unplaceableQuantity.add(quantity);
@@ -362,6 +359,10 @@ function symbolResult(
   // Spot is assumed to pay the entry fee in base currency (conservative);
   // linear pays it in USDT, so the acquired contract quantity is unchanged.
   const feeFactor = market === "spot" ? ONE.subtract(takerFeeRate) : ONE;
+  // Bybit Futures Trading Rules: closing orders are not restricted by the
+  // minimum notional value but still need the minimum order quantity.
+  const takeProfitMinNotional =
+    market === "linear" ? undefined : constraints.minNotional;
   const ladders: GridPreviewLadder[] = [];
   let filledBase = ZERO;
   for (const [index, row] of buys.entries()) {
@@ -373,6 +374,7 @@ function symbolResult(
         input.takeProfits,
         constraints,
         takerFeeRate,
+        takeProfitMinNotional,
       ),
     );
   }

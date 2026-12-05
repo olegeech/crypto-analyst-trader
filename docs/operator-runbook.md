@@ -393,6 +393,41 @@ recovery or HALT-clearance authority; use the separate [#25 recovery
 procedure](#manual-attestation-recovery-for-an-unavailable-read-25) when its
 conditions apply.
 
+### Read-only buy-grid preview (issue #187)
+
+`preview-grid` checks a manual buy grid and its take-profit ladder against
+current Bybit filters and the account fee rate. It sends GETs only and grants
+no execution authority. `market` is `spot` or `linear`; amounts and prices are
+decimal strings; take-profit shares total 100 per symbol.
+
+```json
+{
+  "market": "spot",
+  "budgetUSDT": "50",
+  "symbols": [
+    {
+      "symbol": "DOGEUSDT",
+      "buys": [
+        { "price": "0.2", "allocationUSDT": "15" },
+        { "price": "0.19", "allocationUSDT": "10" }
+      ],
+      "takeProfits": [
+        { "price": "0.22", "sharePct": "50" },
+        { "price": "0.24", "sharePct": "50" }
+      ]
+    }
+  ]
+}
+```
+
+```bash
+npm run mainnet:test -- preview-grid --file /path/to/grid.json
+```
+
+Exit 0 is `FEASIBLE`, 4 is `INCOMPLETE_EVIDENCE`, 5 is `INVALID` and 2 is
+invalid input. `FEASIBLE` covers the buy legs and the full-fill take-profit
+ladder only; the partial-fill lines are illustrative.
+
 ### Manual-attestation recovery for an unavailable read (#25)
 
 The bounded B path is a human-risk exception for the selected prior-source

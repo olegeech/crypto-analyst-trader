@@ -1739,7 +1739,7 @@ function printGridPreview(
 ): void {
   line(
     output,
-    `MARKET=${preview.market === "spot" ? "spot (unborrowed)" : "linear (USDT perpetual, one-way 1x)"}`,
+    `MARKET=${preview.market === "spot" ? "spot (unborrowed)" : "linear (USDT perpetual; one-way 1x assumed, not checked)"}`,
   );
   line(output, `BUDGET_USDT=${preview.budgetUsdt.toString()}`);
   line(
@@ -1750,6 +1750,11 @@ function printGridPreview(
     line(
       output,
       "SPOT_FEE_ASSUMPTION=entry fee assumed in base currency; take-profit shares use net acquired base",
+    );
+  else
+    line(
+      output,
+      "LINEAR_TP_MINIMUM=take-profit legs close the position: Bybit applies the minimum order quantity, not the minimum notional",
     );
   line(
     output,
@@ -1815,6 +1820,10 @@ function printGridPreview(
   }
   line(output, "");
   line(output, `VERDICT=${preview.verdict}`);
+  line(
+    output,
+    "VERDICT_SCOPE=buy legs and the full-fill take-profit ladder only; partial-fill lines are illustrative",
+  );
   line(output, `COMMITTED_USDT=${preview.committedUsdt.toString()}`);
   line(output, `REMAINING_USDT=${preview.remainingUsdt.toString()}`);
 }

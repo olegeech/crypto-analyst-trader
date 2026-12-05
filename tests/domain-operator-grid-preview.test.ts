@@ -173,22 +173,34 @@ test("venue minimums make buy or full-fill take-profit legs invalid with the vio
   assert.equal(text(smallBuy.committedUsdt), "14.97496");
   assert.equal(text(smallBuy.symbols[0]?.ladders[1]?.netBase), "0.136");
 
-  const smallTakeProfit = calculateGridPreview(
-    input("linear", {
-      buys: [{ price: "100", allocationUSDT: "12" }],
-      takeProfits: [
-        { price: "110", sharePct: "80" },
-        { price: "120", sharePct: "20" },
-      ],
-    }),
+  const smallTakeProfitLegs = {
+    buys: [{ price: "100", allocationUSDT: "12" }],
+    takeProfits: [
+      { price: "110", sharePct: "80" },
+      { price: "120", sharePct: "20" },
+    ],
+  };
+  const spotTakeProfit = calculateGridPreview(
+    input("spot", smallTakeProfitLegs),
     evidence(),
   );
-  assert.equal(smallTakeProfit.verdict, "INVALID");
-  const fullFill = smallTakeProfit.symbols[0]?.ladders.at(-1);
+  assert.equal(spotTakeProfit.verdict, "INVALID");
+  const fullFill = spotTakeProfit.symbols[0]?.ladders.at(-1);
   assert.deepEqual(fullFill?.takeProfits[1]?.reasons, [
     "NOTIONAL_BELOW_MINIMUM min=5",
   ]);
   assert.equal(text(fullFill?.unplaceableQuantity), "0.023");
+
+  // A perpetual take-profit closes the position: Bybit applies the minimum
+  // quantity there, not the minimum notional.
+  const linearTakeProfit = calculateGridPreview(
+    input("linear", smallTakeProfitLegs),
+    evidence(),
+  );
+  assert.equal(linearTakeProfit.verdict, "FEASIBLE");
+  const linearFullFill = linearTakeProfit.symbols[0]?.ladders.at(-1);
+  assert.equal(text(linearFullFill?.takeProfits[1]?.quantity), "0.023");
+  assert.deepEqual(linearFullFill?.takeProfits[1]?.reasons, []);
 });
 
 test("buys at the same normalized tick keep input order and a sub-tick buy is invalid without throwing", () => {
