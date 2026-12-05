@@ -658,6 +658,50 @@ export function mapInstrumentInfo(
   };
 }
 
+/**
+ * Narrow spot filter mapping for the read-only grid preview. Spot sizes by
+ * `basePrecision` and `minOrderAmt`; the deprecated spot `minOrderQty` and
+ * `maxOrderQty` are deliberately ignored.
+ */
+export function mapSpotInstrumentConstraints(
+  response: Pick<BybitResponse, "result">,
+  symbol: string,
+): InstrumentConstraints {
+  const item = matchingRecord(response, symbol, "instruments-info");
+  const status = text(item, "status", "instruments-info");
+  if (status !== "Trading")
+    precondition(`Selected Bybit spot instrument is ${status}, not Trading.`);
+  if (text(item, "quoteCoin", "instruments-info") !== "USDT")
+    precondition("Selected Bybit spot instrument is not quoted in USDT.");
+  const priceFilter = object(item.priceFilter, "instruments-info");
+  const lotSizeFilter = object(item.lotSizeFilter, "instruments-info");
+  const quantityStep = positiveDecimal(
+    lotSizeFilter,
+    "basePrecision",
+    "instruments-info",
+  );
+  const constraints = createInstrumentConstraints({
+    instrument: symbol,
+    version: `bybit-v5:spot:${symbol}:instrument`,
+    priceTickSize: positiveDecimal(priceFilter, "tickSize", "instruments-info"),
+    quantityStep,
+    minQuantity: quantityStep,
+    minNotional: positiveDecimal(
+      lotSizeFilter,
+      "minOrderAmt",
+      "instruments-info",
+    ),
+    maxLimitQuantity: positiveDecimal(
+      lotSizeFilter,
+      "maxLimitOrderQty",
+      "instruments-info",
+    ),
+  });
+  if (!constraints.ok)
+    invalid("Bybit spot instrument constraints are invalid.");
+  return constraints.value;
+}
+
 export function mapTicker(
   response: BybitResponse,
   symbol: string,

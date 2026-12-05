@@ -10,6 +10,7 @@ import {
   mapOrderRecords,
   mapOrderObservation,
   mapPosition,
+  mapSpotInstrumentConstraints,
   mapTicker,
   mapWalletBalance,
   nextPageCursor,
@@ -506,5 +507,67 @@ test("position leverage is mandatory and one-way rows are unambiguous", () => {
       ),
     (error: unknown) =>
       error instanceof BybitReadMappingError && error.kind === "precondition",
+  );
+});
+
+function spotInstrumentResponse(
+  overrides: Record<string, unknown> = {},
+): BybitResponse {
+  return response({
+    category: "spot",
+    list: [
+      {
+        symbol: "ETHUSDT",
+        baseCoin: "ETH",
+        quoteCoin: "USDT",
+        status: "Trading",
+        priceFilter: { tickSize: "0.01" },
+        lotSizeFilter: {
+          basePrecision: "0.00001",
+          quotePrecision: "0.0000001",
+          minOrderQty: "0.0001",
+          maxOrderQty: "1000",
+          minOrderAmt: "5",
+          maxOrderAmt: "4000000",
+          maxLimitOrderQty: "800",
+          maxMarketOrderQty: "200",
+        },
+        ...overrides,
+      },
+    ],
+  });
+}
+
+test("spot instrument mapper uses current filters, not deprecated quantity limits", () => {
+  const constraints = mapSpotInstrumentConstraints(
+    spotInstrumentResponse(),
+    "ETHUSDT",
+  );
+  assert.equal(constraints.instrument, "ETHUSDT");
+  assert.equal(constraints.priceTickSize.toString(), "0.01");
+  assert.equal(constraints.quantityStep.toString(), "0.00001");
+  // Deprecated spot minOrderQty is ignored; one base step is the smallest unit.
+  assert.equal(constraints.minQuantity.toString(), "0.00001");
+  assert.equal(constraints.minNotional?.toString(), "5");
+  assert.equal(constraints.maxLimitQuantity?.toString(), "800");
+
+  assert.throws(
+    () =>
+      mapSpotInstrumentConstraints(
+        spotInstrumentResponse({ status: "PreLaunch" }),
+        "ETHUSDT",
+      ),
+    (error: unknown) =>
+      error instanceof BybitReadMappingError && error.kind === "precondition",
+  );
+  assert.throws(
+    () =>
+      mapSpotInstrumentConstraints(
+        spotInstrumentResponse({ lotSizeFilter: { basePrecision: "0.00001" } }),
+        "ETHUSDT",
+      ),
+    (error: unknown) =>
+      error instanceof BybitReadMappingError &&
+      error.kind === "invalid-response",
   );
 });

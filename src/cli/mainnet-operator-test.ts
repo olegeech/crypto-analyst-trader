@@ -51,6 +51,11 @@ import {
   recoverMainnetOperatorTest,
 } from "../application/mainnet-operator-test-recovery.js";
 import { createOperatorMainnetCreateRequest } from "../application/mainnet-entry-evidence.js";
+import { previewMainnetOperatorGrid } from "../application/mainnet-operator-grid-preview.js";
+import {
+  parseGridPreviewInput,
+  type GridPreviewResult,
+} from "../domain/planning/operator-grid-preview.js";
 import { promptVisible, PromptInterruptedError } from "./interactive-prompt.js";
 
 const configuredM1Symbols = MARKET_EVIDENCE_SYMBOLS.join("|");
@@ -58,6 +63,7 @@ const configuredM1Symbols = MARKET_EVIDENCE_SYMBOLS.join("|");
 export const MAINNET_OPERATOR_TEST_USAGE = `Usage:
   npm run mainnet:test -- prepare --symbol <${configuredM1Symbols}> --allocation <USDT> --gross-cap <USDT> --max-deviation-bps <bps> [--recovery-source-id <operator-mainnet-test:...> --recovery-inspection-file <path>]
   npm run mainnet:test -- trade --symbol <USDT-linear-perpetual> --allocation <USDT> --gross-cap <USDT> --max-deviation-bps <bps> (--tp-percent <percent> | --tp-price <price>)
+  npm run mainnet:test -- preview-grid --file <path.json>
   npm run mainnet:test -- execute --plan-hash <sha256:...>
   npm run mainnet:test -- recover --source-id <operator-mainnet-test:...> --plan-hash <sha256:...> --resolution <api|manual>
   npm run mainnet:test -- status --source-id <operator-mainnet-test:...>
@@ -86,6 +92,7 @@ export interface MainnetOperatorTestCliDependencies {
   readonly status?: typeof runMainnetOperatorTestStatusComposition;
   readonly trade?: typeof runMainnetOperatorTrade;
   readonly tradeStatus?: typeof readMainnetOperatorTradeCommandStatus;
+  readonly previewGrid?: typeof previewMainnetOperatorGrid;
   readonly prompt?: typeof promptVisible;
   readonly clock?: () => number;
   readonly actor?: () => string;
@@ -110,6 +117,7 @@ type ParsedCommand =
       readonly takeProfitMode: "percent" | "price";
       readonly takeProfitValue: string;
     }
+  | { readonly command: "preview-grid"; readonly file: string }
   | { readonly command: "execute"; readonly planHash: string }
   | {
       readonly command: "recover";
@@ -188,6 +196,11 @@ function parseArgs(argv: readonly string[]): ParsedCommand | undefined {
           }
         : {}),
     };
+  }
+  if (command === "preview-grid") {
+    const values = flags(rest);
+    if (!values || values.size !== 1 || !values.has("--file")) return undefined;
+    return { command, file: values.get("--file")! };
   }
   if (command === "execute") {
     const values = flags(rest);
@@ -1700,6 +1713,121 @@ function printTradeOutcome(
   return 0;
 }
 
+function printTable(output: OutputStream, rows: readonly string[][]): void {
+  const widths = rows.reduce<number[]>(
+    (max, row) =>
+      row.map((cell, index) => Math.max(max[index] ?? 0, cell.length)),
+    [],
+  );
+  for (const row of rows)
+    line(
+      output,
+      `  ${row
+        .map((cell, index) => cell.padEnd(widths[index] ?? 0))
+        .join("  ")
+        .trimEnd()}`,
+    );
+}
+
+function legStatus(reasons: readonly string[]): string {
+  return reasons.length === 0 ? "OK" : reasons.join("; ");
+}
+
+function printGridPreview(
+  output: OutputStream,
+  preview: GridPreviewResult,
+): void {
+  line(
+    output,
+    `MARKET=${preview.market === "spot" ? "spot (unborrowed)" : "linear (USDT perpetual; one-way 1x assumed, not checked)"}`,
+  );
+  line(output, `BUDGET_USDT=${preview.budgetUsdt.toString()}`);
+  line(
+    output,
+    "FEE_ASSUMPTION=account taker rate; each buy allocation includes its entry-fee reserve; exit fees are estimated separately",
+  );
+  if (preview.market === "spot")
+    line(
+      output,
+      "SPOT_FEE_ASSUMPTION=entry fee assumed in base currency; take-profit shares use net acquired base",
+    );
+  else
+    line(
+      output,
+      "LINEAR_TP_MINIMUM=take-profit legs close the position: Bybit applies the minimum order quantity, not the minimum notional",
+    );
+  line(
+    output,
+    "ORDER=buy levels from the highest price; projections assume those levels fill first",
+  );
+  for (const symbol of preview.symbols) {
+    line(output, "");
+    line(
+      output,
+      `SYMBOL=${symbol.symbol} TAKER_FEE_RATE=${symbol.takerFeeRate?.toString() ?? "UNKNOWN"} ALLOCATED_USDT=${symbol.allocatedUsdt.toString()} COMMITTED_USDT=${symbol.committedUsdt.toString()}`,
+    );
+    for (const reason of [...symbol.unsupported, ...symbol.unavailable])
+      line(output, `  EVIDENCE=${reason}`);
+    if (symbol.buys.length === 0) continue;
+    printTable(
+      output,
+      symbol.buys.map((row) => [
+        `BUY #${row.inputIndex}`,
+        `price ${row.requestedPrice.toString()} -> ${row.price.toString()}`,
+        `alloc ${row.allocationUsdt.toString()}`,
+        `qty ${row.quantity.toString()}`,
+        `notional ${row.notional.toString()}`,
+        `fee ${row.feeReserve.toString()}`,
+        `total ${row.committedUsdt.toString()}`,
+        legStatus(row.reasons),
+      ]),
+    );
+    const fullFill = symbol.ladders.at(-1);
+    if (!fullFill) continue;
+    printTable(
+      output,
+      fullFill.takeProfits.map((row) => [
+        `TP #${row.inputIndex}`,
+        `price ${row.requestedPrice.toString()} -> ${row.price.toString()}`,
+        `share ${row.sharePct.toString()}%`,
+        `qty ${row.quantity.toString()}`,
+        `notional ${row.notional.toString()}`,
+        `est fee ${row.estimatedFee.toString()}`,
+        legStatus(row.reasons),
+      ]),
+    );
+    line(
+      output,
+      `  FULL_FILL net base ${fullFill.netBase.toString()}; unplaceable TP qty ${fullFill.unplaceableQuantity.toString()}; dust ${fullFill.dust.toString()}`,
+    );
+    if (symbol.indicativeMarginUsdt)
+      line(
+        output,
+        `  INDICATIVE_MARGIN_1X_USDT~${symbol.indicativeMarginUsdt.toString()} (position notional; not a margin model)`,
+      );
+    for (const ladder of symbol.ladders.slice(0, -1))
+      line(
+        output,
+        `  IF_TOP_${ladder.filledLevels}_OF_${symbol.ladders.length}_FILLED net base ${ladder.netBase.toString()}; ${ladder.takeProfits
+          .map(
+            (row) =>
+              `TP #${row.inputIndex} qty ${row.quantity.toString()} est fee ${row.estimatedFee.toString()} ${legStatus(row.reasons)}`,
+          )
+          .join(
+            ", ",
+          )}; unplaceable ${ladder.unplaceableQuantity.toString()}; dust ${ladder.dust.toString()}`,
+      );
+  }
+  line(output, "");
+  line(output, `VERDICT=${preview.verdict}`);
+  line(
+    output,
+    "VERDICT_SCOPE=buy legs and the full-fill take-profit ladder only; partial-fill lines are illustrative",
+  );
+  line(output, `COMMITTED_USDT=${preview.committedUsdt.toString()}`);
+  line(output, `REMAINING_USDT=${preview.remainingUsdt.toString()}`);
+}
+
 export async function runMainnetOperatorTestCli(
   argv: readonly string[],
   dependencies: MainnetOperatorTestCliDependencies = {},
@@ -1714,6 +1842,51 @@ export async function runMainnetOperatorTestCli(
     line(output, "EXCHANGE_READS=0");
     line(output, "EXCHANGE_WRITES=0");
     return 2;
+  }
+
+  if (parsed.command === "preview-grid") {
+    line(output, "STAGE=READ_ONLY_GRID_PREVIEW");
+    line(
+      output,
+      "AUTHORITY=preview only; places no orders, grants no execution authority and is not live order admission",
+    );
+    let input: ReturnType<typeof parseGridPreviewInput>;
+    try {
+      input = parseGridPreviewInput(
+        JSON.parse(readFileSync(parsed.file, "utf8")),
+      );
+    } catch {
+      input = fail(
+        domainError("INVALID_VALUE", "input file is not readable JSON"),
+      );
+    }
+    if (!input.ok) {
+      line(output, "VERDICT=INVALID_INPUT");
+      line(output, `REASON=${input.error.message}`);
+      line(output, "EXCHANGE_READS=0");
+      line(output, "EXCHANGE_WRITES=0");
+      return 2;
+    }
+    let result: Awaited<ReturnType<typeof previewMainnetOperatorGrid>>;
+    try {
+      result = await (dependencies.previewGrid ?? previewMainnetOperatorGrid)(
+        input.value,
+      );
+    } catch {
+      line(output, "VERDICT=INCOMPLETE_EVIDENCE");
+      line(output, "REASON_CODE=PREVIEW_FAILED");
+      line(output, "EXCHANGE_READS=UNKNOWN");
+      line(output, "EXCHANGE_WRITES=0");
+      return 4;
+    }
+    printGridPreview(output, result.preview);
+    line(output, `EXCHANGE_READS=${result.exchangeReads}`);
+    line(output, "EXCHANGE_WRITES=0");
+    return result.preview.verdict === "FEASIBLE"
+      ? 0
+      : result.preview.verdict === "INCOMPLETE_EVIDENCE"
+        ? 4
+        : 5;
   }
 
   if (parsed.command === "prepare") {
